@@ -139,6 +139,58 @@ public class TestHpack {
     }
 
 
+    @Test
+    public void testHeaderValueNotReusedAfterDecodeFailureBug64830() throws Exception {
+        ByteBuffer input = ByteBuffer.allocate(64);
+        // Literal Header Field without Indexing - New Name. The name is not
+        // Huffman encoded.
+        input.put((byte) 0x00);
+        input.put((byte) 0x01);
+        input.put((byte) 'x');
+        // The value is Huffman encoded and extended by an extra byte of EOS
+        // padding so decoding fails after every character has been decoded
+        int lengthPos = input.position();
+        Assert.assertTrue(HPackHuffman.encode(input, "secret", false));
+        input.put(lengthPos, (byte) (input.get(lengthPos) + 1));
+        input.put((byte) -1);
+        input.flip();
+
+        MimeHeaders headers = new MimeHeaders();
+        HpackDecoder decoder = new HpackDecoder();
+        decoder.setHeaderEmitter(new HeadersListener(headers));
+        try {
+            decoder.decode(input);
+            Assert.fail("Excessive padding was not rejected");
+        } catch (HpackException e) {
+            // Expected
+        }
+        Assert.assertEquals(0, headers.size());
+
+        // The next header block decoded by the same decoder must not contain
+        // any part of the previous value
+        decoder.setHeaderEmitter(new HeadersListener(headers));
+        decoder.decode(ByteBuffer.wrap(new byte[] { 0x00, 0x01, 'y', 0x01, 'z' }));
+        Assert.assertEquals(1, headers.size());
+        Assert.assertEquals("y", headers.getName(0).toString());
+        Assert.assertEquals("z", headers.getValue(0).toString());
+    }
+
+
+    @Test
+    public void testIncompleteStringLength() throws Exception {
+        // Literal Header Field without Indexing - New Name. The name length
+        // needs a second byte that has not been received yet.
+        ByteBuffer input = ByteBuffer.wrap(new byte[] { 0x00, 0x7F });
+        MimeHeaders headers = new MimeHeaders();
+        HpackDecoder decoder = new HpackDecoder();
+        decoder.setHeaderEmitter(new HeadersListener(headers));
+        decoder.decode(input);
+        // Nothing decoded and the data is left for the next frame
+        Assert.assertEquals(0, input.position());
+        Assert.assertEquals(0, headers.size());
+    }
+
+
     private void doTestHeaderValueBug60451(String filename) throws HpackException {
         String headerName = "Content-Disposition";
         String headerValue = "attachment;filename=\"" + filename + "\"";
