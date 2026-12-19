@@ -183,6 +183,11 @@ public class HttpParser {
     }
 
 
+    public static boolean isWhiteSpace(int c) {
+        return c == 9 || c == 32;
+    }
+
+
     public static boolean isControl(int c) {
         // Fast for valid control characters, slower for some incorrect
         // ones
